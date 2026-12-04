@@ -122,6 +122,72 @@ class VideoTrimTest {
         assertTrue("片段长度不小于下限", end - start >= 300)
     }
 
+    // ------------------------------------------------------------------ 1b. 拖动预览
+
+    /** 拖手柄时要回报「手指停在哪一刻」，供弹窗上方实时预览 */
+    @Test
+    fun rangeTrimViewReportsScrubPositions() {
+        val v = RangeTrimView(ctx)
+        v.totalMs = 12000
+        v.minSpanMs = 300
+        v.setRange(0, 3000)
+
+        val scrubs = ArrayList<Pair<Int, Long>>()
+        v.onScrub = { which, t -> scrubs.add(which to t) }
+
+        val w = 720
+        val h = 200
+        v.measure(
+            View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY)
+        )
+        v.layout(0, 0, w, h)
+
+        // 右柄 25% → 60%
+        drag(v, 0.25f * w, 0.60f * w)
+        assertTrue("拖动中应有回调", scrubs.isNotEmpty())
+        assertTrue("右柄拖动回报的应是终点", scrubs.all { it.first == 1 })
+        val last = scrubs.last().second
+        assertEquals("停在 60% 处应约 7.2s", 7200.0, last.toDouble(), 400.0)
+        assertTrue("回调时间应随时间轴推进", scrubs.last().second > scrubs.first().second)
+
+        // 左柄拖动回报起点
+        scrubs.clear()
+        drag(v, 0.0f * w + 2f, 0.15f * w)
+        assertTrue("左柄拖动也应有回调", scrubs.isNotEmpty())
+        assertEquals("左柄拖动回报的应是起点", 0, scrubs.last().first)
+        assertEquals("停在 15% 处应约 1.8s", 1800.0, scrubs.last().second.toDouble(), 400.0)
+    }
+
+    /** 实时预览用的单帧解码：拿到的画面必须来自请求的时间点 */
+    @Test
+    fun scrubberDecodesFrameAtRequestedTime() {
+        val f = videoFile()
+        Assume.assumeTrue("测试视频资源缺失，跳过", f != null)
+
+        val base = ProjectFactory.fromVideo(ctx, Uri.fromFile(f), 0, 400, 12, 480)
+        assertNotNull(base)
+        val frame0 = base!!.sourceFrames.first().copy(Bitmap.Config.ARGB_8888, false)
+
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var got: Bitmap? = null
+        val scrubber = com.gifstudio.editor.media.VideoFrameScrubber(ctx, Uri.fromFile(f), 480)
+        scrubber.onFrame = { _, bmp ->
+            got = bmp
+            latch.countDown()
+        }
+        scrubber.request(3000)
+        assertTrue("1 秒内应解出一帧", latch.await(15, java.util.concurrent.TimeUnit.SECONDS))
+        val bmp = got
+        assertNotNull("应拿到 3s 处的画面", bmp)
+        assertNotNull("预览画面不应为空", bmp!!)
+        assertTrue("预览帧应有尺寸", bmp.width > 0 && bmp.height > 0)
+        val d = ratioDiff(frame0, bmp)
+        assertTrue("3s 处画面应与开头不同，差异比例 $d", d > 0.05f)
+        if (!bmp.isRecycled) bmp.recycle()
+        scrubber.release()
+    }
+
     // ------------------------------------------------------------------ 2. 抽帧
 
     @Test
@@ -187,6 +253,28 @@ class VideoTrimTest {
             Thread.sleep(800)
             val saved = File("/sdcard/Download/trim_dialog.png")
             assertTrue("截取弹窗截图已生成", saved.exists() && saved.length() > 5000)
+
+            // 拖右柄：上方实时预览应切换为「终点 …」并在拖动后保持画面
+            scenario.onActivity { activity ->
+                val dialogRoot = activity.lastTrimDialog?.window?.decorView
+                assertNotNull("弹窗应已打开", dialogRoot)
+                val rv = findViewByClass(dialogRoot!!, RangeTrimView::class.java)
+                assertNotNull("弹窗里应有胶片条控件", rv)
+                val v = rv!!
+                drag(v, v.width * 0.35f, v.width * 0.72f, v.height / 2f)
+            }
+            Thread.sleep(1800)
+            scenario.onActivity { activity ->
+                val dialogRoot = activity.lastTrimDialog?.window?.decorView
+                assertNotNull("弹窗应仍然打开", dialogRoot)
+                val tag = findTextPrefix(dialogRoot!!, "终点")
+                assertNotNull("拖动右柄后预览角标应变成「终点 x.xs」", tag)
+            }
+            InstrumentationRegistry.getInstrumentation().uiAutomation
+                .executeShellCommand("screencap -p /sdcard/Download/trim_drag.png").close()
+            Thread.sleep(600)
+            val dragShot = File("/sdcard/Download/trim_drag.png")
+            assertTrue("拖动预览截图已生成", dragShot.exists() && dragShot.length() > 5000)
 
             // 弹窗可通过返回键关闭，编辑器本身仍在
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
@@ -270,6 +358,26 @@ class VideoTrimTest {
         if (root is ViewGroup) {
             for (i in 0 until root.childCount) {
                 findText(root.getChildAt(i), text)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun findTextPrefix(root: View, prefix: String): View? {
+        if (root is TextView && root.text.startsWith(prefix) && root.visibility == View.VISIBLE) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                findTextPrefix(root.getChildAt(i), prefix)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun <T : View> findViewByClass(root: View, clazz: Class<T>): T? {
+        if (clazz.isInstance(root)) return clazz.cast(root)
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                findViewByClass(root.getChildAt(i), clazz)?.let { return it }
             }
         }
         return null

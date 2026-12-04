@@ -152,6 +152,26 @@ object MediaLoader {
         return frames
     }
 
+    /** 取指定时刻的单帧（用于拖动手柄时实时预览），失败返回 null */
+    fun videoFrameAt(ctx: Context, uri: Uri, timeMs: Long, maxEdge: Int = 480): Bitmap? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(ctx, uri)
+            val t = timeMs.coerceAtLeast(0L) * 1000
+            val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                retriever.getScaledFrameAtTime(t, MediaMetadataRetriever.OPTION_CLOSEST, maxEdge, maxEdge)
+                    ?: retriever.getFrameAtTime(t, MediaMetadataRetriever.OPTION_CLOSEST)
+            } else {
+                retriever.getFrameAtTime(t, MediaMetadataRetriever.OPTION_CLOSEST)
+            }
+            bmp?.let { scaleDown(it, maxEdge) }
+        } catch (e: Exception) {
+            null
+        } finally {
+            try { retriever.release() } catch (e: Exception) { }
+        }
+    }
+
     /** 沿整段视频均匀取若干张缩略图，用于片段截取时的胶片条预览；每取到一张就回调一次 */
     fun videoFilmstrip(
         ctx: Context,

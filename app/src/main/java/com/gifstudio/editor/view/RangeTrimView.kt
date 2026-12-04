@@ -51,6 +51,16 @@ class RangeTrimView(context: Context) : View(context) {
     /** 拖动过程中持续回调，参数为 (startMs, endMs) */
     var onRangeChanged: ((Long, Long) -> Unit)? = null
 
+    /**
+     * 拖动时回报当前手指停在哪个手柄、对应哪个时间点，用于上方实时预览画面。
+     * which：0 = 左端点，1 = 右端点，2 = 整体平移（此时给的是片段起点）。
+     */
+    var onScrub: ((which: Int, timeMs: Long) -> Unit)? = null
+
+    /** 当前正在拖动的手柄（NONE / LEFT / RIGHT / MIDDLE），未拖动时为 NONE */
+    var draggingHandle: Int = NONE
+        private set
+
     private var startF = 0f
     private var endF = 1f
 
@@ -71,6 +81,10 @@ class RangeTrimView(context: Context) : View(context) {
         strokeCap = Paint.Cap.ROUND
     }
     private val clipPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val playheadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        strokeWidth = dp(1.5f)
+    }
     private val rect = RectF()
     private val src = Rect()
     private val dst = RectF()
@@ -156,6 +170,12 @@ class RangeTrimView(context: Context) : View(context) {
         // 两个手柄
         drawHandle(canvas, left, h)
         drawHandle(canvas, right, h)
+
+        // 正在拖动的手柄补一条贯穿游标，方便看清当前落在哪一帧
+        if (draggingHandle == LEFT || draggingHandle == RIGHT) {
+            val px = if (draggingHandle == LEFT) left else right
+            canvas.drawLine(px, 0f, px, h, playheadPaint)
+        }
     }
 
     private fun drawHandle(canvas: Canvas, x: Float, h: Float) {
@@ -186,8 +206,10 @@ class RangeTrimView(context: Context) : View(context) {
                     x < left -> LEFT
                     else -> RIGHT
                 }
+                draggingHandle = dragMode
                 parent?.requestDisallowInterceptTouchEvent(true)
                 moveTo(x, w)
+                invalidate()
                 return true
             }
 
@@ -199,6 +221,8 @@ class RangeTrimView(context: Context) : View(context) {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 parent?.requestDisallowInterceptTouchEvent(false)
                 dragMode = NONE
+                draggingHandle = NONE
+                invalidate()
                 return true
             }
         }
@@ -227,6 +251,12 @@ class RangeTrimView(context: Context) : View(context) {
         }
         invalidate()
         onRangeChanged?.invoke(startMs(), endMs())
+        // 拖动中把「手指所在时间点」回报给上层，用于实时预览画面
+        when (dragMode) {
+            LEFT -> onScrub?.invoke(0, startMs())
+            RIGHT -> onScrub?.invoke(1, endMs())
+            MIDDLE -> onScrub?.invoke(2, startMs())
+        }
     }
 
     private companion object {

@@ -29,6 +29,7 @@ import com.gifstudio.editor.edit.ProjectRenderer
 import com.gifstudio.editor.media.ExportEngine
 import com.gifstudio.editor.media.GifStore
 import com.gifstudio.editor.media.MediaLoader
+import com.gifstudio.editor.media.VideoFrameScrubber
 import com.gifstudio.editor.model.FilterPreset
 import com.gifstudio.editor.model.GifProject
 import com.gifstudio.editor.model.ImageOverlay
@@ -495,6 +496,55 @@ class EditorActivity : AppCompatActivity() {
         val title = Ui.text(ctx, "", 13.5f, 0xFFFF6B3D.toInt(), true)
         val sub = Ui.text(ctx, "", 11.5f, 0xFF8A8F99.toInt())
 
+        // 上方实时预览：拖动哪个手柄就显示那个位置当前画面（类似剪辑软件的时间轴预览）
+        val previewCard = FrameLayout(ctx).apply {
+            background = Ui.rounded(0xFF111318.toInt(), 12f, ctx)
+            clipToOutline = true
+        }
+        val frameView = ImageView(ctx).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        previewCard.addView(frameView, FrameLayout.LayoutParams(-1, -1))
+        val frameTag = Ui.text(ctx, "", 11f, Color.WHITE).apply {
+            setBackgroundColor(0x8C000000.toInt())
+            setPadding(Ui.dp(ctx, 7f), Ui.dp(ctx, 3f), Ui.dp(ctx, 7f), Ui.dp(ctx, 3f))
+        }
+        previewCard.addView(
+            frameTag,
+            FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+                leftMargin = Ui.dp(ctx, 8f)
+                topMargin = Ui.dp(ctx, 8f)
+            }
+        )
+
+        val scrubber = VideoFrameScrubber(ctx, android.net.Uri.parse(vs.uri))
+        var shownBmp: Bitmap? = null
+        var lastRequested = -1L
+        scrubber.onFrame = { t, bmp ->
+            if (t != lastRequested) {
+                // 拖动过快时旧请求的画面直接丢弃，避免画面来回跳
+                if (!bmp.isRecycled) bmp.recycle()
+            } else {
+                frameView.setImageBitmap(null)
+                shownBmp?.let { if (!it.isRecycled) it.recycle() }
+                shownBmp = bmp
+                frameView.setImageBitmap(bmp)
+            }
+        }
+
+        fun previewAt(which: Int, t: Long) {
+            lastRequested = t
+            frameTag.text = when (which) {
+                1 -> "终点 ${fmtSecs(t)}"
+                2 -> "片段起点 ${fmtSecs(t)}"
+                else -> "起点 ${fmtSecs(t)}"
+            }
+            scrubber.request(t)
+        }
+
+        rangeView.onScrub = { which, t -> previewAt(which, t) }
+        previewAt(0, vs.startMs)
+
         fun refresh(s: Long, e: Long) {
             val span = (e - s).coerceAtLeast(1L)
             val frames = ((span / 1000f) * vs.fps).toInt().coerceIn(1, 40)
@@ -509,8 +559,11 @@ class EditorActivity : AppCompatActivity() {
         refresh(rangeView.startMs(), rangeView.endMs())
 
         root.addView(title)
-        root.addView(rangeView, LinearLayout.LayoutParams(-1, Ui.dp(ctx, 76f)).apply {
+        root.addView(previewCard, LinearLayout.LayoutParams(-1, Ui.dp(ctx, 150f)).apply {
             topMargin = Ui.dp(ctx, 10f)
+        })
+        root.addView(rangeView, LinearLayout.LayoutParams(-1, Ui.dp(ctx, 76f)).apply {
+            topMargin = Ui.dp(ctx, 12f)
         })
         root.addView(sub, LinearLayout.LayoutParams(-1, -2).apply {
             topMargin = Ui.dp(ctx, 8f)
@@ -532,6 +585,7 @@ class EditorActivity : AppCompatActivity() {
             .setView(ScrollView(ctx).apply { addView(root) })
             .setNeutralButton("整段") { _, _ ->
                 rangeView.selectAll()
+                previewAt(0, 0L)
                 applyVideoTrim(0L, vs.totalMs)
             }
             .setNegativeButton("取消", null)
@@ -539,8 +593,17 @@ class EditorActivity : AppCompatActivity() {
                 applyVideoTrim(rangeView.startMs(), rangeView.endMs())
             }
             .create()
-            .also { lastTrimDialog = it }
-            .show()
+            .also { dialog ->
+                dialog.setOnDismissListener {
+                    scrubber.release()
+                    frameView.setImageBitmap(null)
+                    shownBmp?.let { if (!it.isRecycled) it.recycle() }
+                    shownBmp = null
+                    if (lastTrimDialog === dialog) lastTrimDialog = null
+                }
+                lastTrimDialog = dialog
+                dialog.show()
+            }
     }
 
     private fun applyVideoTrim(startMs: Long, endMs: Long) {
