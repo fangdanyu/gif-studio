@@ -150,9 +150,9 @@ class MainActivity : AppCompatActivity() {
 
         // 页脚：产品设计 / 版本
         val versionName = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.1.0"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.2.0"
         } catch (e: Exception) {
-            "1.1.0"
+            "1.2.0"
         }
         val footer = Ui.text(this, "产品设计：FDY　版本：$versionName", 11.5f, 0xFFB3B8C2.toInt()).apply {
             gravity = Gravity.CENTER

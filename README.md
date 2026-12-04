@@ -1,11 +1,11 @@
-﻿# GIF Studio · 安卓 GIF 编辑器
+# GIF Studio · 安卓 GIF 编辑器
 
 > 产品设计：FDY 编程开发：AI （项目由AI生成，如有不实信息请及时告知）
 > 依据《GIF编辑器小程序开发需求文档》改造为原生 Android 应用：视频/图片一键转 GIF，手机上完成裁剪、
 > 文字贴纸（双指捏合缩放与旋转）、涂鸦、滤镜、按文件体积导出与循环次数设置。**全程离线、无水印、无广告**，
 > GIF 编解码全部自研（没有引入任何第三方 GIF 库）。
 
-- 版本：**1.1.0**（versionCode 2）
+- 版本：**1.2.0**（versionCode 3）
 - 包名：`com.gifstudio.editor`｜应用名：`GIF Studio`
 - 技术栈：Kotlin + AndroidX（AppCompat / Material），`minSdk 26` / `targetSdk 36` / `compileSdk 36`，JVM 17
 - 体积：release APK 约 4.2 MB
@@ -43,7 +43,7 @@
 
 ## 下载与安装
 
-1. 打开 [Releases](https://github.com/fangdanyu/gif-studio/releases) 下载 `GifStudio-1.1.0-release.apk`（推荐）或 debug 版；
+1. 打开 [Releases](https://github.com/fangdanyu/gif-studio/releases) 下载 `GifStudio-1.2.0-release.apk`（推荐）或 debug 版；
 2. 手机允许"安装未知来源应用"后安装；
 3. Android 8.0（API 26）及以上可用，覆盖安装不会丢「我的作品」。
 
@@ -144,5 +144,5 @@ GIF 编解码全部自研，**没有引入任何第三方 GIF 库**。实际使�
 
 ---
 
-产品设计：FDY　版本：1.1.0
+产品设计：FDY　版本：1.2.0
 
