@@ -36,6 +36,7 @@ import com.gifstudio.editor.model.StickerOverlay
 import com.gifstudio.editor.model.TextOverlay
 import com.gifstudio.editor.ui.Ui
 import com.gifstudio.editor.view.GifPreviewView
+import com.gifstudio.editor.view.RangeTrimView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.File
 import java.util.Locale
@@ -337,6 +338,11 @@ class EditorActivity : AppCompatActivity() {
             size[0], size[1], project.frameCount, durationMs / 1000f,
             if (project.loopCount <= 0) "无限" else "${project.loopCount} 次"
         )
+        project.videoSource?.let { vs ->
+            tvInfo.text = tvInfo.text.toString() + String.format(
+                Locale.US, " · 片段 %.1f-%.1fs", vs.startMs / 1000f, vs.endMs / 1000f
+            )
+        }
     }
 
     // ---------------------------------------------------------------- 工具栏
@@ -411,6 +417,10 @@ class EditorActivity : AppCompatActivity() {
             preview.editMode = GifPreviewView.MODE_CROP
             Ui.toast(this, "在画面上拖出要保留的区域，拖角可调整，点「应用裁剪」生效")
         }
+        if (project.videoSource != null) {
+            val vs = project.videoSource!!
+            addTool("片段", !vs.isFullRange) { showTrimDialog() }
+        }
         addTool("尺寸") { showSizeDialog() }
         addTool(String.format(Locale.US, "速度 %.1fx", project.speed), project.speed != 1f) { showSpeedDialog() }
         addTool(if (project.reversed) "倒放 开" else "倒放 关", project.reversed) {
@@ -454,6 +464,129 @@ class EditorActivity : AppCompatActivity() {
         )
         lp.marginEnd = Ui.dp(this, 8f)
         toolBar.addView(chip, lp)
+    }
+
+    // ---------------------------------------------------------------- 视频片段截取
+
+    private fun fmtSecs(ms: Long): String = String.format(Locale.US, "%.1fs", ms / 1000f)
+
+    /** 片段截取弹窗（保留引用，便于设备内测试点按真实按钮） */
+    internal var lastTrimDialog: androidx.appcompat.app.AlertDialog? = null
+
+    /** 从视频导入后，在编辑器里直接拖动起止点重新截取片段 */
+    private fun showTrimDialog() {
+        val vs = project.videoSource
+        if (vs == null) {
+            Ui.toast(this, "当前项目不是从视频导入的，无法截取片段")
+            return
+        }
+        val ctx = this
+        val root = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(ctx, 20f), Ui.dp(ctx, 6f), Ui.dp(ctx, 20f), Ui.dp(ctx, 4f))
+        }
+
+        val rangeView = RangeTrimView(ctx).apply {
+            totalMs = vs.totalMs
+            minSpanMs = 300L
+            setRange(vs.startMs, vs.endMs)
+        }
+
+        val title = Ui.text(ctx, "", 13.5f, 0xFFFF6B3D.toInt(), true)
+        val sub = Ui.text(ctx, "", 11.5f, 0xFF8A8F99.toInt())
+
+        fun refresh(s: Long, e: Long) {
+            val span = (e - s).coerceAtLeast(1L)
+            val frames = ((span / 1000f) * vs.fps).toInt().coerceIn(1, 40)
+            title.text = "片段 ${fmtSecs(s)} → ${fmtSecs(e)}"
+            sub.text = String.format(
+                Locale.US,
+                "时长 %s · 约 %d 帧 · 总长 %s",
+                fmtSecs(span), frames, fmtSecs(vs.totalMs)
+            )
+        }
+        rangeView.onRangeChanged = { s, e -> refresh(s, e) }
+        refresh(rangeView.startMs(), rangeView.endMs())
+
+        root.addView(title)
+        root.addView(rangeView, LinearLayout.LayoutParams(-1, Ui.dp(ctx, 76f)).apply {
+            topMargin = Ui.dp(ctx, 10f)
+        })
+        root.addView(sub, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = Ui.dp(ctx, 8f)
+        })
+        root.addView(Ui.text(ctx, "拖动两个橙色手柄截取片段，按住中间可整体平移", 11.5f, 0xFF8A8F99.toInt()).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(ctx, 6f) }
+        })
+
+        // 胶片条：异步抽 8 张缩略图，取到一张画一张
+        val uri = android.net.Uri.parse(vs.uri)
+        Thread {
+            MediaLoader.videoFilmstrip(ctx, uri, vs.totalMs, 8, 160) { index, bmp ->
+                runOnUiThread { rangeView.setThumb(index, bmp) }
+            }
+        }.start()
+
+        MaterialAlertDialogBuilder(ctx)
+            .setTitle("截取视频片段")
+            .setView(ScrollView(ctx).apply { addView(root) })
+            .setNeutralButton("整段") { _, _ ->
+                rangeView.selectAll()
+                applyVideoTrim(0L, vs.totalMs)
+            }
+            .setNegativeButton("取消", null)
+            .setPositiveButton("应用片段") { _, _ ->
+                applyVideoTrim(rangeView.startMs(), rangeView.endMs())
+            }
+            .create()
+            .also { lastTrimDialog = it }
+            .show()
+    }
+
+    private fun applyVideoTrim(startMs: Long, endMs: Long) {
+        val vs = project.videoSource ?: return
+        if (endMs - startMs < 300L) {
+            Ui.toast(this, "片段太短了，请至少保留 0.3 秒")
+            return
+        }
+        if (startMs == vs.startMs && endMs == vs.endMs) {
+            Ui.toast(this, "片段没有变化")
+            return
+        }
+        val dialog = Ui.loadingDialog(this, "正在重新截取片段…")
+        dialog.show()
+        val ctx = this
+        Thread {
+            val frames = MediaLoader.videoFrames(
+                ctx, android.net.Uri.parse(vs.uri), startMs, endMs - startMs,
+                vs.fps, vs.maxEdge, 40
+            )
+            runOnUiThread {
+                dialog.dismiss()
+                if (frames.isEmpty()) {
+                    Ui.alert(this, "截取失败", "没有取到画面，请换一段试试")
+                    return@runOnUiThread
+                }
+                preview.playing = false
+                btnPlay.setImageResource(R.drawable.ic_play)
+                val old = project.sourceFrames.toList()
+                project.sourceFrames.clear()
+                project.sourceFrames.addAll(frames)
+                project.sourceDelays.clear()
+                repeat(frames.size) { project.sourceDelays.add((1000 / vs.fps).coerceAtLeast(20)) }
+                for (b in old) if (!b.isRecycled) b.recycle()
+                vs.startMs = startMs
+                vs.endMs = endMs
+                project.videoSource = vs
+                selectedFrame = 0
+                preview.currentFrame = 0
+                selectingFrames = false
+                multiSelected.clear()
+                findViewById<TextView>(R.id.tvTitle).text = "编辑 · ${project.frameCount} 帧"
+                afterVisualChange()
+                Ui.toast(this, "片段已更新为 ${fmtSecs(startMs)} → ${fmtSecs(endMs)}，共 ${frames.size} 帧")
+            }
+        }.start()
     }
 
     // ---------------------------------------------------------------- 涂鸦

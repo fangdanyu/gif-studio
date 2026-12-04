@@ -109,7 +109,9 @@ object MediaLoader {
 
     /**
      * 从视频截取片段转为位图序列
-     * @param fps 每秒抽取帧数
+     * 帧数按 fps 估算，超过 maxFrames 时自动降低采样密度，保证取到的帧铺满整段片段
+     * （否则长片段会只截到开头几秒）。
+     * @param fps 每秒抽取帧数上限
      */
     fun videoFrames(
         ctx: Context,
@@ -125,10 +127,12 @@ object MediaLoader {
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(ctx, uri)
-            val total = durationMs.coerceAtLeast(1L)
-            val count = ((total / 1000f) * fps).toInt().coerceIn(1, maxFrames)
+            val total = durationMs.coerceIn(1L, 10 * 60_000L)
+            val wanted = ((total / 1000f) * fps).toInt().coerceAtLeast(1)
+            val count = wanted.coerceIn(1, maxFrames)
+            val stepMs = total.toDouble() / count
             for (i in 0 until count) {
-                val tMs = startMs + (i * 1000L) / fps
+                val tMs = startMs + (i * stepMs).toLong()
                 val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                     retriever.getScaledFrameAtTime(tMs * 1000, MediaMetadataRetriever.OPTION_CLOSEST, maxEdge, maxEdge)
                         ?: retriever.getFrameAtTime(tMs * 1000, MediaMetadataRetriever.OPTION_CLOSEST)
@@ -146,5 +150,37 @@ object MediaLoader {
             try { retriever.release() } catch (e: Exception) { }
         }
         return frames
+    }
+
+    /** 沿整段视频均匀取若干张缩略图，用于片段截取时的胶片条预览；每取到一张就回调一次 */
+    fun videoFilmstrip(
+        ctx: Context,
+        uri: Uri,
+        totalMs: Long,
+        count: Int = 8,
+        edge: Int = 160,
+        onFrame: ((Int, Bitmap) -> Unit)? = null
+    ): List<Bitmap> {
+        val out = ArrayList<Bitmap>()
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(ctx, uri)
+            val total = totalMs.coerceAtLeast(1L)
+            for (i in 0 until count) {
+                val tMs = (total * (i + 0.5) / count).toLong().coerceIn(0L, total - 1)
+                val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    retriever.getScaledFrameAtTime(tMs * 1000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, edge, edge)
+                } else null
+                if (bmp != null) {
+                    out.add(bmp)
+                    onFrame?.invoke(i, bmp)
+                }
+            }
+        } catch (e: Exception) {
+            // 拿不到就退化为纯色底
+        } finally {
+            try { retriever.release() } catch (e: Exception) { }
+        }
+        return out
     }
 }

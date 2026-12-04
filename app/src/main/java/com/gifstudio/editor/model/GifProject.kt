@@ -50,6 +50,22 @@ data class ImageOverlay(
     val aspect: Float get() = bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1)
 }
 
+/**
+ * 视频来源信息。项目从视频导入后会保留它，编辑器内可再次拖动起止点重新截取，
+ * 不需要退回首页重新选视频。
+ */
+data class VideoSource(
+    val uri: String,
+    val totalMs: Long,
+    var startMs: Long,
+    var endMs: Long,
+    var fps: Int = 12,
+    var maxEdge: Int = 480
+) {
+    val spanMs: Long get() = (endMs - startMs).coerceAtLeast(1L)
+    val isFullRange: Boolean get() = startMs <= 0L && endMs >= totalMs
+}
+
 /** 涂鸦笔迹：points 为归一化坐标序列 x1,y1,x2,y2…（0~1），widthRatio 相对画面高度 */
 data class DoodleStroke(
     val points: MutableList<Float> = mutableListOf(),
@@ -82,6 +98,9 @@ class GifProject {
     var outHeight = 0
 
     var filter = FilterPreset.NONE
+
+    /** 来自视频时保留来源，编辑器内可重新拖动片段（图片/GIF 来源为 null） */
+    var videoSource: VideoSource? = null
 
     val texts = mutableListOf<TextOverlay>()
     val stickers = mutableListOf<StickerOverlay>()

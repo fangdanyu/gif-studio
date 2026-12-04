@@ -6,6 +6,7 @@ import com.gifstudio.editor.model.FilterPreset
 import com.gifstudio.editor.model.GifProject
 import com.gifstudio.editor.model.StickerOverlay
 import com.gifstudio.editor.model.TextOverlay
+import com.gifstudio.editor.model.VideoSource
 
 /** 各种来源 → 可编辑 GifProject */
 object ProjectFactory {
@@ -33,13 +34,35 @@ object ProjectFactory {
         maxEdge: Int,
         onProgress: ((Int) -> Unit)? = null
     ): GifProject? {
+        val total = MediaLoader.videoDurationMs(ctx, uri).takeIf { it > 0 }
+            ?: (startMs + durationMs)
+        val source = VideoSource(
+            uri = uri.toString(),
+            totalMs = total,
+            startMs = startMs.coerceIn(0L, (total - 100).coerceAtLeast(0L)),
+            endMs = (startMs + durationMs).coerceIn(100L, total),
+            fps = fps,
+            maxEdge = maxEdge
+        )
+        return fromVideoSource(ctx, source, onProgress = onProgress)
+    }
+
+    /** 按 [VideoSource] 描述的片段抽帧，结果项目保留来源以便编辑器内再次调整 */
+    fun fromVideoSource(
+        ctx: Context,
+        source: VideoSource,
+        maxFrames: Int = 40,
+        onProgress: ((Int) -> Unit)? = null
+    ): GifProject? {
         val frames = MediaLoader.videoFrames(
-            ctx, uri, startMs, durationMs, fps, maxEdge, 40, onProgress
+            ctx, Uri.parse(source.uri), source.startMs, source.spanMs,
+            source.fps, source.maxEdge, maxFrames, onProgress
         )
         if (frames.isEmpty()) return null
         val p = GifProject()
         p.sourceFrames.addAll(frames)
-        repeat(frames.size) { p.sourceDelays.add((1000 / fps).coerceAtLeast(20)) }
+        repeat(frames.size) { p.sourceDelays.add((1000 / source.fps).coerceAtLeast(20)) }
+        p.videoSource = source
         return p
     }
 

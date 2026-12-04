@@ -28,6 +28,13 @@ import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        /** 进编辑器先截取的默认片段长度：约 40 帧 @12fps */
+        private const val DEFAULT_CLIP_MS = 3_300L
+        private const val VIDEO_FPS = 12
+        private const val VIDEO_MAX_EDGE = 480
+    }
+
     private val pickImages = registerForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(30)
     ) { uris ->
@@ -89,7 +96,7 @@ class MainActivity : AppCompatActivity() {
 
         // 主推卡片
         root.addView(Ui.featureCard(
-            this, "视频转 GIF", "选取片段，自动抽帧生成动图", "🎬",
+            this, "视频转 GIF", "选好视频直接进编辑，可拖动截取片段", "🎬",
             0xFFFF8A3D.toInt(), 0xFFFF4E6B.toInt()
         ) { pickVideo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
             cardLp(16f))
@@ -101,7 +108,7 @@ class MainActivity : AppCompatActivity() {
             cardLp(12f))
 
         root.addView(Ui.featureCard(
-            this, "拍摄转 GIF", "打开相机录制，直接导入编辑", "📷",
+            this, "拍摄转 GIF", "录完直接进编辑，可拖动截取片段", "📷",
             0xFF12B7A4.toInt(), 0xFF3DBEFF.toInt()
         ) { launchCapture() }, cardLp(12f))
 
@@ -223,140 +230,29 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** 视频转 GIF / 拍摄转 GIF 统一入口：选好素材直接进编辑，片段在编辑器里拖 */
     private fun openVideoFlow(uri: Uri) {
         val duration = MediaLoader.videoDurationMs(this, uri)
         if (duration <= 0) {
             Ui.alert(this, "无法读取视频", "该视频可能已损坏或格式不受支持")
             return
         }
-        val ctx = this
-        val root = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(Ui.dp(ctx, 20f), Ui.dp(ctx, 8f), Ui.dp(ctx, 20f), Ui.dp(ctx, 8f))
-        }
-
-        val startText = Ui.text(ctx, "", 13f, 0xFFFF6B3D.toInt(), true)
-        val lenText = Ui.text(ctx, "", 13f, 0xFFFF6B3D.toInt(), true)
-
-        var startMs = 0L
-        var lengthMs = minOf(3000L, duration)
-
-        root.addView(Ui.text(ctx, "片段起点", 12.5f, 0xFF8A8F99.toInt()))
-        val startSeek = SeekBar(ctx).apply { max = (duration - 500).toInt().coerceAtLeast(1) }
-        startSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                startMs = progress.toLong()
-                if (startMs + lengthMs > duration) startMs = (duration - lengthMs).coerceAtLeast(0)
-                startText.text = String.format(Locale.US, "起点 %.1fs / 总长 %.1fs", startMs / 1000f, duration / 1000f)
-            }
-            override fun onStartTrackingTouch(sb: SeekBar?) {}
-            override fun onStopTrackingTouch(sb: SeekBar?) {}
-        })
-        root.addView(startSeek)
-        root.addView(startText)
-
-        root.addView(Ui.text(ctx, "片段长度", 12.5f, 0xFF8A8F99.toInt()).apply {
-            val lp = LinearLayout.LayoutParams(-1, -2)
-            lp.topMargin = Ui.dp(ctx, 10f)
-            layoutParams = lp
-        })
-        val lenSeek = SeekBar(ctx).apply { max = 55; progress = ((lengthMs - 500) / 100).toInt().coerceAtLeast(0) }
-        lenSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                lengthMs = (500 + progress * 100).toLong()
-                if (startMs + lengthMs > duration) startMs = (duration - lengthMs).coerceAtLeast(0)
-                lenText.text = String.format(Locale.US, "%.1fs", lengthMs / 1000f)
-            }
-            override fun onStartTrackingTouch(sb: SeekBar?) {}
-            override fun onStopTrackingTouch(sb: SeekBar?) {}
-        })
-        root.addView(lenSeek)
-        root.addView(lenText)
-
-        var fps = 12
-        root.addView(Ui.text(ctx, "帧率", 12.5f, 0xFF8A8F99.toInt()).apply {
-            val lp = LinearLayout.LayoutParams(-1, -2)
-            lp.topMargin = Ui.dp(ctx, 10f)
-            layoutParams = lp
-        })
-        val fpsRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        val fpsChips = mutableListOf<TextView>()
-        fun refreshFps() {
-            for ((i, c) in fpsChips.withIndex()) {
-                val v = listOf(8, 10, 12, 15)[i]
-                val sel = v == fps
-                c.background = if (sel) Ui.gradient(0xFFFF8A3D.toInt(), 0xFFFF4E6B.toInt(), 16f, ctx)
-                else Ui.rounded(0xFFF1F3F7.toInt(), 16f, ctx)
-                c.setTextColor(if (sel) Color.WHITE else 0xFF3A3F47.toInt())
-            }
-        }
-        for (v in listOf(8, 10, 12, 15)) {
-            val chip = Ui.text(ctx, "${v}fps", 12.5f, 0xFF3A3F47.toInt()).apply {
-                setPadding(Ui.dp(ctx, 12f), Ui.dp(ctx, 7f), Ui.dp(ctx, 12f), Ui.dp(ctx, 7f))
-                isClickable = true
-                setOnClickListener { fps = v; refreshFps() }
-            }
-            fpsChips.add(chip)
-            val lp = LinearLayout.LayoutParams(-2, -2)
-            lp.marginEnd = Ui.dp(ctx, 6f)
-            fpsRow.addView(chip, lp)
-        }
-        refreshFps()
-        root.addView(fpsRow)
-
-        var maxEdge = 480
-        root.addView(Ui.text(ctx, "输出宽度", 12.5f, 0xFF8A8F99.toInt()).apply {
-            val lp = LinearLayout.LayoutParams(-1, -2)
-            lp.topMargin = Ui.dp(ctx, 10f)
-            layoutParams = lp
-        })
-        val sizeRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        val sizeChips = mutableListOf<TextView>()
-        fun refreshSize() {
-            for ((i, c) in sizeChips.withIndex()) {
-                val v = listOf(320, 480, 640)[i]
-                val sel = v == maxEdge
-                c.background = if (sel) Ui.gradient(0xFFFF8A3D.toInt(), 0xFFFF4E6B.toInt(), 16f, ctx)
-                else Ui.rounded(0xFFF1F3F7.toInt(), 16f, ctx)
-                c.setTextColor(if (sel) Color.WHITE else 0xFF3A3F47.toInt())
-            }
-        }
-        for (v in listOf(320, 480, 640)) {
-            val chip = Ui.text(ctx, "${v}px", 12.5f, 0xFF3A3F47.toInt()).apply {
-                setPadding(Ui.dp(ctx, 12f), Ui.dp(ctx, 7f), Ui.dp(ctx, 12f), Ui.dp(ctx, 7f))
-                isClickable = true
-                setOnClickListener { maxEdge = v; refreshSize() }
-            }
-            sizeChips.add(chip)
-            val lp = LinearLayout.LayoutParams(-2, -2)
-            lp.marginEnd = Ui.dp(ctx, 6f)
-            sizeRow.addView(chip, lp)
-        }
-        refreshSize()
-        root.addView(sizeRow)
-
-        startText.text = String.format(Locale.US, "起点 %.1fs / 总长 %.1fs", 0f, duration / 1000f)
-        lenText.text = String.format(Locale.US, "%.1fs", lengthMs / 1000f)
-
-        MaterialAlertDialogBuilder(ctx)
-            .setTitle("视频转 GIF")
-            .setView(ScrollView(ctx).apply { addView(root) })
-            .setNegativeButton("取消", null)
-            .setPositiveButton("生成") { _, _ ->
-                generateFromVideo(uri, startMs, lengthMs, fps, maxEdge)
-            }
-            .show()
+        val endMs = minOf(DEFAULT_CLIP_MS, duration)
+        importVideo(uri, 0L, endMs)
     }
 
-    private fun generateFromVideo(uri: Uri, startMs: Long, lengthMs: Long, fps: Int, maxEdge: Int) {
+    private fun importVideo(uri: Uri, startMs: Long, endMs: Long) {
         val dialog = Ui.loadingDialog(this, "正在提取视频帧…")
         dialog.show()
         Thread {
-            val project = ProjectFactory.fromVideo(this, uri, startMs, lengthMs, fps, maxEdge)
+            val project = ProjectFactory.fromVideo(
+                this, uri, startMs, (endMs - startMs).coerceAtLeast(300L),
+                VIDEO_FPS, VIDEO_MAX_EDGE
+            )
             runOnUiThread {
                 dialog.dismiss()
                 if (project == null || project.frameCount == 0) {
-                    Ui.alert(this, "生成失败", "未能从视频中提取到画面，请换一个视频或缩短片段")
+                    Ui.alert(this, "生成失败", "未能从视频中提取到画面，请换一个视频试试")
                 } else {
                     openEditor(project)
                 }
