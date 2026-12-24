@@ -148,11 +148,31 @@ class MainActivity : AppCompatActivity() {
             layoutParams = lp
         })
 
+        // 投喂二维码（放在页脚「产品设计」一行上方）
+        root.addView(Ui.text(
+            this, "如果您喜欢这个APP，欢迎投喂~（微信扫码）",
+            11f, 0xFF9AA0AA.toInt()
+        ).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = Ui.dp(this@MainActivity, 16f)
+            }
+        })
+        val qrSize = Ui.dp(this@MainActivity, 180f)
+        root.addView(ImageView(this).apply {
+            setImageResource(R.drawable.qrcode_donate)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = LinearLayout.LayoutParams(qrSize, qrSize).apply {
+                topMargin = Ui.dp(this@MainActivity, 8f)
+                gravity = Gravity.CENTER
+            }
+        })
+
         // 页脚：产品设计 / 版本
         val versionName = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.2.0"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.3.0"
         } catch (e: Exception) {
-            "1.2.0"
+            "1.3.0"
         }
         val footer = Ui.text(this, "产品设计：FDY　版本：$versionName", 11.5f, 0xFFB3B8C2.toInt()).apply {
             gravity = Gravity.CENTER
@@ -175,7 +195,7 @@ class MainActivity : AppCompatActivity() {
         row.addView(quickCard("使用说明", "各功能怎么用", "❓", 0xFF12B7A4.toInt()) {
             Ui.alert(
                 this, "使用说明",
-                "1. 视频转 GIF：选视频 → 拖动滑杆截取片段 → 选择帧率 → 生成。\n" +
+                "1. 视频转 GIF：选好视频直接进编辑，工具条「片段」拖手柄截取所需片段；拍摄转 GIF 同一流程。\n" +
                     "2. 多图合成：选 2~30 张图片后直接合成（默认每帧 200ms，可进编辑页再调）。\n" +
                     "3. 编辑页：支持拖拽框选裁剪（1:1、3:4、4:3、16:9、9:16 固定比例）、尺寸、速度、倒放、滤镜、涂鸦、文字、贴纸、帧时长。\n" +
                     "4. 文字、表情贴纸、图片贴纸：单指拖动位置，拖右下角圆点或双指捏合缩放，双指旋转角度。\n" +
